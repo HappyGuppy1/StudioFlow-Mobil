@@ -150,7 +150,7 @@ function sonucGoster(s, dosya) {
       h("div", {}, h("span", {}, "Kaynak dosya"), kaynakSure),
       h("div", {}, h("span", {}, "Çözülen ses"), h("b", {}, sureYaz(s.sesSure))),
       h("div", { class: ayni ? "tamam" : "hata" }, h("span", {}, "Dublaj"), h("b", {}, sureYaz(s.cikisSure)))),
-    h("p", { class: "soluk" }, `${s.dolgular.length} dolgu kesildi · ${s.bloklar.length} blok · hedef ${sureYaz(s.toplam)} · dublaj farkı ${(fark * 1000).toFixed(2)} ms (${ayni ? "birebir" : "TUTMADI"})`),
+    h("p", { class: "soluk" }, `${s.dolgular.length} dolgu kesildi (dökümden ${s.yazilanDolgu}, sesten ${s.sestenDolgu}) · ${s.bloklar.length} blok · hedef ${sureYaz(s.toplam)} · dublaj farkı ${(fark * 1000).toFixed(2)} ms (${ayni ? "birebir" : "TUTMADI"})`),
     h("label", {}, "Dublaj", dublajSes),
     h("label", {}, "Kaynak", kaynakMedya),
     h("div", { class: "satir" }, birlikte),
@@ -160,7 +160,7 @@ function sonucGoster(s, dosya) {
       indirme(new Blob([s.metinler.join("\n") + "\n"], { type: "text/plain" }), ad + ".txt", "⬇ Dublaj metni"),
       indirme(new Blob([dokumMetni + "\n"], { type: "text/plain" }), ad + "-dokum.txt", "⬇ Ham döküm")),
     h("ul", { class: "notlar" }, s.notlar.map((n) => h("li", {}, n))),
-    h("details", {}, h("summary", {}, "Ham döküm (kesilen dolgular kırmızı)"),
+    h("details", {}, h("summary", {}, "Ham döküm (dökümde yazan dolgular kırmızı)"),
       h("p", {}, s.ham.flatMap((k, i) => [i ? " " : "", s.dolgular.some((d) => d[0] === k[0] && d[1] === k[1])
         ? h("span", { class: "dolgu" }, k[2]) : k[2]]))),
     h("details", {}, h("summary", {}, `Bloklar (${s.bloklar.length})`),

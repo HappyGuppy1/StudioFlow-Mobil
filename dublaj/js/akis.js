@@ -7,7 +7,7 @@ import { dinle, kelimeZamanlari, metinKelimeleri, sessizKesim } from "../../js/h
 import { tempoDegistir } from "../../js/tempo.js";
 import { dok } from "./dokum.js";
 import {
-  dolgulariAyikla, bloklariKur, pencereler, kelimeButcesi, kisaButce, yerlestir, kisaltilacaklar, sesParcalari,
+  dolgulariAyikla, sesliBosluklar, bloklariKur, pencereler, kelimeButcesi, kisaButce, yerlestir, kisaltilacaklar, sesParcalari,
   kenarKirp, CEVIRI_SISTEM, ceviriIstegi, ceviriParcalari, karistir, srtYaz, SON_BLOK_AZAMI_HIZ,
 } from "./bloklar.js";
 
@@ -19,33 +19,47 @@ const CEVIRI_GRUBU = 15;
 const dokumOnbellek = new Map();
 const sesOnbellek = new Map();
 
-async function geminiMetin(anahtar, sistem, kullanici) {
+// Gemini yoğun saatlerde bütün modellerde 503 ("high demand") verebiliyor: turlar arasında bekleyip yeniden denenir.
+const YOGUN_BEKLEMELERI = [0, 10, 20, 40, 60];
+const YOGUN = /high demand|overloaded|unavailable|try again later/i;
+
+async function geminiMetin(anahtar, sistem, kullanici, bildir, iptal) {
   let son = "";
-  for (const model of METIN_MODELLERI) {
-    const yol = `/models/${model}:generateContent`;
-    let yanit;
-    try {
-      yanit = await hizmetIstegi(anahtar, "/gemini/v1beta" + yol, { adres: KOK + yol, basliklar: { "x-goog-api-key": String(anahtar).trim() } }, {
-        method: "POST", headers: { "Content-Type": "application/json" }, signal: zamanAsimi(90_000),
-        body: JSON.stringify({ systemInstruction: { parts: [{ text: sistem }] }, contents: [{ parts: [{ text: kullanici }] }],
-                               generationConfig: { temperature: 0.4, responseMimeType: "application/json" } }),
-      });
-    } catch (hata) {
-      if (/^Kasa: /.test(hata.message)) throw hata;
-      if (zamanAsimiMi(hata)) { son = `${model}: yanıt vermedi`; continue; }
-      throw new Error("Gemini'ye bağlanılamadı (internet bağlantısını denetle).");
+  for (const [tur, bekle] of YOGUN_BEKLEMELERI.entries()) {
+    if (bekle) {
+      bildir?.(`Gemini yoğun; ${bekle} sn bekleyip yeniden deneniyor (${tur}/${YOGUN_BEKLEMELERI.length - 1})…`);
+      for (let g = 0; g < bekle * 2; g++) {
+        if (iptal?.()) throw new Error("Durduruldu.");
+        await new Promise((coz) => setTimeout(coz, 500));
+      }
     }
-    const veri = await yanit.json().catch(() => null);
-    if (yanit.ok) {
-      const metin = (veri?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
-      if (metin.trim()) return metin;
-      son = `${model}: boş yanıt`;
-      continue;
+    for (const model of METIN_MODELLERI) {
+      const yol = `/models/${model}:generateContent`;
+      let yanit;
+      try {
+        yanit = await hizmetIstegi(anahtar, "/gemini/v1beta" + yol, { adres: KOK + yol, basliklar: { "x-goog-api-key": String(anahtar).trim() } }, {
+          method: "POST", headers: { "Content-Type": "application/json" }, signal: zamanAsimi(90_000),
+          body: JSON.stringify({ systemInstruction: { parts: [{ text: sistem }] }, contents: [{ parts: [{ text: kullanici }] }],
+                                 generationConfig: { temperature: 0.4, responseMimeType: "application/json" } }),
+        });
+      } catch (hata) {
+        if (/^Kasa: /.test(hata.message)) throw hata;
+        if (zamanAsimiMi(hata)) { son = `${model}: yanıt vermedi`; continue; }
+        throw new Error("Gemini'ye bağlanılamadı (internet bağlantısını denetle).");
+      }
+      const veri = await yanit.json().catch(() => null);
+      if (yanit.ok) {
+        const metin = (veri?.candidates?.[0]?.content?.parts || []).map((p) => p.text || "").join("");
+        if (metin.trim()) return metin;
+        son = `${model}: boş yanıt`;
+        continue;
+      }
+      const mesaj = veri?.error?.message || "";
+      if (yanit.status === 404 || yanit.status >= 500 || YOGUN.test(mesaj)) { son = `${model}: ${mesaj || yanit.status}`; continue; }
+      throw geminiHatasi(yanit.status, veri);
     }
-    if (yanit.status === 404 || yanit.status === 503) { son = `${model}: ${veri?.error?.message || yanit.status}`; continue; }
-    throw geminiHatasi(yanit.status, veri);
   }
-  throw new Error("Gemini çeviri için yanıt vermedi. " + son);
+  throw new Error("Gemini şu an çok yoğun, çeviri yapılamadı; birkaç dakika sonra yeniden bas (döküm hazır, tekrar yapılmaz). " + son);
 }
 
 /** Blokları gruplar hâlinde, bütçeleriyle çevirir; eksik gelen bloklar yeniden istenir. */
@@ -60,7 +74,7 @@ async function cevir(bloklar, butceler, dilAdi, bildir, iptal) {
       let parcalar;
       try {
         const cevap = await hesaplarla("gemini", (d) => geminiMetin(d.gemini_key, CEVIRI_SISTEM,
-          ceviriIstegi(eksik.map((i) => grup[i]), eksik.map((i) => butce[i]), dilAdi)), { bildir, iptal });
+          ceviriIstegi(eksik.map((i) => grup[i]), eksik.map((i) => butce[i]), dilAdi), bildir, iptal), { bildir, iptal });
         parcalar = ceviriParcalari(cevap, eksik.length);
       } catch (hata) {
         if (!/JSON/.test(hata.message)) throw hata;
@@ -136,9 +150,12 @@ export async function sestenDublaj({ kaynakPcm, kaynakHiz, hedefSure, dosyaKimli
   if (!ham.length) throw new Error("Dosyada konuşma bulunamadı (döküm boş).");
 
   // 2) Dolgular ve bloklar
-  const { kelimeler, dolgular } = dolgulariAyikla(ham);
+  const { kelimeler, dolgular: yazilan } = dolgulariAyikla(ham);
+  // Gemini'nin yazmadığı "ııı"lar: kelimeler arasındaki sesli boşluklar.
+  const sesten = sesliBosluklar(kelimeler, kaynakPcm, kaynakHiz);
+  const dolgular = [...yazilan, ...sesten].sort((x, y) => x[0] - y[0]);
   const bloklar = bloklariKur(kelimeler, dolgular);
-  bildir?.(`Döküm tamam: ${kelimeler.length} kelime, ${dolgular.length} dolgu kesildi, ${bloklar.length} blok.`);
+  bildir?.(`Döküm tamam: ${kelimeler.length} kelime · dökümde yazan dolgu: ${yazilan.length} · sesten bulunan dolgu: ${sesten.length} · ${bloklar.length} blok.`);
 
   // 3) Çeviri (dil farklıysa)
   const cevrilecek = secenek.hedefDil !== secenek.kaynakDil;
@@ -195,6 +212,7 @@ export async function sestenDublaj({ kaynakPcm, kaynakHiz, hedefSure, dosyaKimli
   notlar.add(`${bloklar.length} blok, ${hizlanan} hızlandırıldı, ${tasan} sonraki bloğa taştı (üst üste binme yok)`);
 
   return {
+    yazilanDolgu: yazilan.length, sestenDolgu: sesten.length,
     pcm, hiz, toplam, sesSure: kaynakPcm.length / kaynakHiz, cikisSure: pcm.length / hiz, bloklar, metinler, yerlesim, dolgular, ham, kelimeler,
     notlar: [...notlar], srt: srtYaz(metinler, yerlesim),
     dokum: kelimeler.map((k) => k[2]).join(" "),

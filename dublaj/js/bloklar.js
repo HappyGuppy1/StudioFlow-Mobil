@@ -26,6 +26,41 @@ export function dolgulariAyikla(kelimeler) {
   return { kelimeler: sonuc, dolgular };
 }
 
+/**
+ * Dökümde yazılmamış dolguları sesten bulur. Gemini kelime zamanlı kipte "ııı"ları çoğu zaman metne hiç
+ * koymuyor; o anlar iki kelime arasında **sesli bir boşluk** olarak kalır. Boşluk en az `enAz` saniyeyse ve
+ * içindeki 20 ms'lik pencerelerin yarısından çoğu konuşma seviyesindeyse orası dolgu sayılır.
+ * Döner: `[[bas, son]]` (sesin dolu olduğu kısım).
+ */
+export function sesliBosluklar(kelimeler, pcm, hiz, enAz = DOLGU_BOSLUGU) {
+  const pen = Math.max(1, Math.round(hiz * 0.02)), adet = Math.floor(pcm.length / pen);
+  if (adet < 10 || kelimeler.length < 2) return [];
+  const rms = new Float32Array(adet);
+  for (let i = 0; i < adet; i++) {
+    let t = 0;
+    for (let j = i * pen; j < (i + 1) * pen; j++) t += pcm[j] * pcm[j];
+    rms[i] = Math.sqrt(t / pen);
+  }
+  const kare = (sn) => Math.max(0, Math.min(adet - 1, Math.floor(sn / 0.02)));
+  const konusma = [];
+  for (const [a, b] of kelimeler) for (let i = kare(a); i <= kare(b); i++) konusma.push(rms[i]);
+  const sirali = Float32Array.from(rms).sort();
+  konusma.sort((x, y) => x - y);
+  const gurultu = sirali[Math.floor(sirali.length * 0.1)], ses = konusma[Math.floor(konusma.length / 2)] || 0;
+  if (!(ses > gurultu * 1.5)) return [];
+  const esik = gurultu + 0.3 * (ses - gurultu);
+  const sonuc = [];
+  for (let k = 1; k < kelimeler.length; k++) {
+    const a = kelimeler[k - 1][1] + 0.05, b = kelimeler[k][0] - 0.05;
+    if (b - a < enAz - 0.1) continue;
+    let dolu = 0, ilk = -1, son = -1;
+    for (let i = kare(a); i <= kare(b); i++) if (rms[i] > esik) { dolu++; if (ilk < 0) ilk = i; son = i; }
+    const toplamKare = kare(b) - kare(a) + 1;
+    if (dolu / toplamKare >= 0.5 && (son - ilk + 1) * 0.02 >= enAz) sonuc.push([ilk * 0.02, (son + 1) * 0.02]);
+  }
+  return sonuc;
+}
+
 /** Bozuk kelime zamanlarını komşularından düzeltir (bkz. masaüstü `yazi_gemini.zamanlari_duzelt`). */
 export function zamanlariDuzelt(kelimeler, sure) {
   const bas = kelimeler.map((k) => k[0]), son = kelimeler.map((k) => k[1]);
