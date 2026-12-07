@@ -3,7 +3,9 @@
 import { zamanAsimi, zamanAsimiMi, geminiHatasi, hizmetIstegi } from "../../js/ag.js";
 import { hesaplarla, hesapVar } from "../../js/hesap.js";
 import { seslendirDayanikli } from "../../js/gemini.js";
-import { dinle, kelimeZamanlari, metinKelimeleri, sessizKesim } from "../../js/hizalama.js";
+import { dinle } from "../../js/hizalama.js";
+import { kesimNoktalari, dinlemeYeterli, metinAgirligi } from "./kesim.js";
+import { gecisleriYumusat } from "./gecis.js";
 import { tempoDegistir } from "../../js/tempo.js";
 import { dok } from "./dokum.js";
 import {
@@ -96,42 +98,32 @@ async function seslendir(metin, secenek, bildir, iptal) {
   return sesOnbellek.get(anahtar);
 }
 
-/** Tek okumayı blok sınırlarından keser. Whisper varsa kelimeler dinlenip eşlenir, yoksa harf oranı + sessiz yer. */
+/**
+ * Tek okumayı blok sınırlarından keser (masaüstündeki gibi): okuma whisper ile dinlenir, kelimeler metinle
+ * eşlenir, sınır en sessiz noktaya oturur. Whisper yoksa ya da yanlış duyduysa sınırlar gerçek duraklamalara
+ * (bütün sınırlar birlikte, dinamik programlama) oturtulur. Her bloğun kenar sessizliği kırpılır.
+ */
 async function okumayiBol(okuma, metinler, dil, notlar, bildir, iptal) {
   const { pcm, hiz } = okuma;
   if (metinler.length === 1) return [kenarKirp(pcm, hiz)];
-  const sure = pcm.length / hiz, tumMetin = metinler.join(" ");
-  const sayilar = metinler.map((m) => metinKelimeleri(m).length);
-  let zaman = null;
+  let kelimeler = [];
   if (hesapVar("cloudflare")) {
     try {
       bildir?.("Okuma dinleniyor (blok sınırları bulunuyor)…");
-      const duyulan = await hesaplarla("cloudflare", (d) => dinle({ hesap: { token: d.cf_token, hesap: d.cf_account_id }, pcm, hiz, dil, iptal }), { bildir, iptal });
-      zaman = kelimeZamanlari(tumMetin, duyulan, sure);
-      if (!zaman) notlar.add("whisper okumayı güvenilir duyamadı; sınırlar sessiz yerlerden bulundu");
+      kelimeler = await hesaplarla("cloudflare", (d) => dinle({ hesap: { token: d.cf_token, hesap: d.cf_account_id }, pcm, hiz, dil, iptal }), { bildir, iptal });
+      if (!dinlemeYeterli(metinler, kelimeler)) {
+        kelimeler = [];
+        notlar.add("whisper bir okumayı eksik duydu; o okumanın sınırları duraklamalardan bulundu");
+      }
     } catch (hata) {
-      notlar.add("whisper kullanılamadı (" + String(hata.message).slice(0, 80) + "); sınırlar sessiz yerlerden bulundu");
+      notlar.add("whisper kullanılamadı (" + String(hata.message).slice(0, 80) + "); sınırlar duraklamalardan bulundu");
     }
   } else {
-    notlar.add("Cloudflare hesabı yok: blok sınırları sessiz yerlerden tahmin edildi (whisper ile daha isabetli)");
+    notlar.add("Cloudflare hesabı yok: blok sınırları duraklamalardan bulundu (whisper ile daha isabetli)");
   }
-  const kesimler = [];
-  let birikim = 0, harf = 0;
-  const toplamHarf = metinler.reduce((t, m) => t + m.length + 1, 0);
-  for (let i = 0; i < metinler.length - 1; i++) {
-    birikim += sayilar[i];
-    harf += metinler[i].length + 1;
-    let kesim;
-    if (zaman) {
-      const t1 = zaman[(birikim - 1) * 2 + 1], t2 = zaman[birikim * 2];
-      kesim = sessizKesim(pcm, hiz, (t1 + t2) / 2, 0.02, Math.max(0.05, (t2 - t1) / 2 + 0.05));
-    } else {
-      kesim = sessizKesim(pcm, hiz, sure * harf / toplamHarf, 0.03, 0.8);
-    }
-    kesimler.push(Math.max(kesim, (kesimler[kesimler.length - 1] || 0) + 1));
-  }
-  const sinirlar = [0, ...kesimler, pcm.length];
-  return metinler.map((_, i) => kenarKirp(pcm.slice(sinirlar[i], sinirlar[i + 1]), hiz));
+  const kesimler = kesimNoktalari(metinler, kelimeler, pcm, hiz);
+  const sinirlar = [0, ...kesimler.map((t) => Math.round(t * hiz)), pcm.length];
+  return metinler.map((_, i) => kenarKirp(pcm.slice(sinirlar[i], Math.max(sinirlar[i] + 1, sinirlar[i + 1])), hiz));
 }
 
 /**
@@ -165,13 +157,15 @@ export async function sestenDublaj({ kaynakPcm, kaynakHiz, hedefSure, dosyaKimli
 
   // 4) Seslendirme: bloklar büyük okumalar hâlinde, sonra blok sınırlarından kesilir
   const sesSecenek = { model: secenek.model, ses: secenek.ses, dil: secenek.hedefDil, stil: secenek.stil };
-  const parcalar = sesParcalari(metinler);
+  const parcalar = sesParcalari(metinler, metinAgirligi);
+  const okumaBaslari = new Set();     // ayrı bir Gemini okumasıyla başlayan bloklar (geçiş yumuşatma için)
   const sesler = new Array(bloklar.length);
   let hiz = null;
   for (const [no, siralar] of parcalar.entries()) {
     if (iptal?.()) throw new Error("Durduruldu.");
     bildir?.(`Seslendiriliyor: okuma ${no + 1}/${parcalar.length} (${siralar.length} blok)…`);
     const okuma = await seslendir(siralar.map((s) => metinler[s]).join(" "), sesSecenek, bildir, iptal);
+    okumaBaslari.add(siralar[0]);
     if (hiz !== null && okuma.hiz !== hiz) throw new Error("Okumaların örnekleme hızları farklı.");
     hiz = okuma.hiz;
     const bolunmus = await okumayiBol(okuma, siralar.map((s) => metinler[s]), secenek.hedefDil, notlar, bildir, iptal);
@@ -189,6 +183,8 @@ export async function sestenDublaj({ kaynakPcm, kaynakHiz, hedefSure, dosyaKimli
       metinler[i] = yeni[j];
       const okuma = await seslendir(yeni[j], sesSecenek, bildir, iptal);
       sesler[i] = kenarKirp(okuma.pcm, okuma.hiz);
+      okumaBaslari.add(i);
+      if (i + 1 < bloklar.length) okumaBaslari.add(i + 1);
     }
     yerlesim = yerlestir(bloklar, sesler.map((s) => s.length / hiz), toplam);
     notlar.add(`${kisa.length} blok kısaltıldı`);
@@ -207,6 +203,9 @@ export async function sestenDublaj({ kaynakPcm, kaynakHiz, hedefSure, dosyaKimli
 
   // 7) Karışım: tam olarak kaynağın süresi
   const { pcm, kirpilan } = karistir(hizli, yerlesim, toplam, hiz);
+  // Okuma sınırlarında yüksek başlayan okumayı yumuşat (yalnız kazanç değişir; süre ve zamanlama aynı kalır).
+  const gecis = gecisleriYumusat(pcm, hiz, [...okumaBaslari].filter((i) => i > 0).map((i) => yerlesim[i].bas));
+  if (gecis.adet) notlar.add(`${gecis.adet}/${gecis.toplam} okuma geçişinde ses yumuşatıldı (en çok ${gecis.enCok.toFixed(1)} dB)`);
   if (kirpilan > 0.05) notlar.add(`sondaki ${kirpilan.toFixed(2)} sn kaynağın süresini aştığı için kırpıldı`);
   const hizlanan = yerlesim.filter((y) => y.hiz > 1.001).length, tasan = yerlesim.filter((y) => y.tasma > 0.05).length;
   notlar.add(`${bloklar.length} blok, ${hizlanan} hızlandırıldı, ${tasan} sonraki bloğa taştı (üst üste binme yok)`);

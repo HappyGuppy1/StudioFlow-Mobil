@@ -178,13 +178,14 @@ export const kisaltilacaklar = (yerlesim) => yerlesim.flatMap((y, i) => (y.asim 
 export const PARCA_KARAKTER = 1500;
 
 /** Ardışık blokları en fazla `sinir` karakterlik okumalara gruplar (tek okuma = sabit tını, az istek). */
-export function sesParcalari(metinler, sinir = PARCA_KARAKTER) {
+export function sesParcalari(metinler, agirlik = (m) => m.length, sinir = PARCA_KARAKTER) {
   const parcalar = [];
   let acik = [], boy = 0;
   metinler.forEach((m, i) => {
-    if (acik.length && boy + m.length + 1 > sinir) { parcalar.push(acik); acik = []; boy = 0; }
+    const uzunluk = agirlik(m) + 1;
+    if (acik.length && boy + uzunluk > sinir) { parcalar.push(acik); acik = []; boy = 0; }
     acik.push(i);
-    boy += m.length + 1;
+    boy += uzunluk;
   });
   if (acik.length) parcalar.push(acik);
   return parcalar;
