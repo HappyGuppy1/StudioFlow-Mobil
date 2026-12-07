@@ -1,0 +1,19 @@
+/* Sesten Dublaj test sayfası: StudioFlow Mobil'in app.css'i üstüne küçük eklemeler. */
+body.dublaj { padding-bottom: env(safe-area-inset-bottom); }
+.sayfa { max-width: 760px; }
+.etiket { font-size: 11px; font-weight: 600; color: var(--soluk); border: 1px solid var(--cizgi); border-radius: 6px; padding: 1px 6px; margin-left: 4px; vertical-align: middle; }
+.gunluk { margin: 0; padding: 10px 12px; max-height: 220px; overflow-y: auto; background: var(--yuzey-2); border: 1px solid var(--cizgi); border-radius: 10px; font: 13px/1.5 ui-monospace, Consolas, monospace; color: var(--soluk); white-space: pre-wrap; }
+.gunluk:empty { display: none; }
+.sure-kutu { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.sure-kutu div { background: var(--yuzey-2); border: 1px solid var(--cizgi); border-radius: 10px; padding: 8px 10px; display: grid; }
+.sure-kutu span { font-size: 12px; color: var(--soluk); }
+.sure-kutu b { font: 600 16px/1.3 ui-monospace, Consolas, monospace; }
+.sure-kutu .tamam b { color: var(--tamam); }
+.sure-kutu .hata b { color: var(--hata); }
+.tablo { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.tablo th, .tablo td { text-align: left; vertical-align: top; padding: 6px 6px; border-bottom: 1px solid var(--cizgi); }
+.tablo th { color: var(--soluk); font-weight: 600; }
+.tablo td.zaman { font-family: ui-monospace, Consolas, monospace; white-space: nowrap; color: var(--soluk); }
+.tablo-kap { overflow-x: auto; }
+.dolgu { color: var(--hata); text-decoration: line-through; }
+.notlar { margin: 0; padding-left: 18px; font-size: 14px; color: var(--soluk); }
